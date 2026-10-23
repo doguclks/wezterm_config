@@ -1,18 +1,30 @@
 local wezterm = require 'wezterm'
 
+-- İşletim Sistemi Tespiti (Windows / macOS / Linux)
+local is_windows = wezterm.target_triple:find('windows') ~= nil
+local is_mac = wezterm.target_triple:find('darwin') ~= nil
+
 local config = {}
 
 if wezterm.config_builder then
   config = wezterm.config_builder()
 end
 
+-- Şeffaflık ve Bulanıklık (Blur) Efekti
+config.window_background_opacity = 0.50
+if is_windows then
+  config.win32_system_backdrop = 'Acrylic'
+elseif is_mac then
+  config.macos_window_background_blur = 20
+end
+
 -- Gözü yormayan yumuşak arka plan gradyanı (Eye-friendly Gradient)
 config.window_background_gradient = {
   -- Saf siyah yerine kontrastı artıran, koyu arduvaz ve zarif gece tonları
   colors = {
-    '#161a23', -- Sol üst: yumuşak koyu arduvaz
-    '#1f2432', -- Orta: dengeli gece mavisi tonu
-    '#272e40', -- Sağ alt: zarif füme / lacivert
+    '#161a23e6', -- Sol üst: yumuşak koyu arduvaz
+    '#1f2432e6', -- Orta: dengeli gece mavisi tonu
+    '#272e40e6', -- Sağ alt: zarif füme / lacivert
   },
   -- Yumuşak çapraz geçiş (-45 derece)
   orientation = { Linear = { angle = -45.0 } },
@@ -23,9 +35,23 @@ config.window_background_gradient = {
   -- Çizgilenmeleri (banding) önlemek için hafif dağıtma
   noise = 64,
 }
-config.default_prog = { 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' }
-config.default_cwd = 'C:\\Projects'
-config.font_size = 10 -- Okunabilirliği artırmak için hafifçe büyütüldü (9 -> 10)
+
+-- Başlangıç Programı ve Çalışma Dizini (Platforma Göre)
+if is_windows then
+  config.default_prog = { 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe' }
+  config.default_cwd = 'C:\\Projects'
+elseif is_mac then
+  -- macOS varsayılan zsh kabuğu ve ~/Projects dizini
+  config.default_cwd = wezterm.home_dir .. '/Projects'
+end
+
+-- Yazı Tipi (Font) Ayarları: JetBrains Mono
+config.font = wezterm.font_with_fallback({
+  { family = 'JetBrains Mono' },
+  { family = 'Symbols Nerd Font Mono' },
+  { family = is_mac and 'Apple Color Emoji' or 'Segoe UI Emoji' },
+})
+config.font_size = is_mac and 13.0 or 10.0 -- Mac Retina ekranlarda 13pt idealdir
 config.color_scheme = 'Bright Lights'
 
 -- Antigravity model etiketi (Gemini 3.8 Flash) ve soluk metinlerin okunabilmesi için renk ayarı
@@ -105,6 +131,8 @@ wezterm.on('format-tab-title', function(tab, tabs, panes, config, hover, max_wid
     local proc_clean = proc:match("([^/\\]+)$") or ''
     proc_clean = proc_clean:gsub("%.exe$", ""):lower()
 
+    local is_shell = proc_clean == 'powershell' or proc_clean == 'pwsh' or proc_clean == 'zsh' or proc_clean == 'bash' or proc_clean == 'fish'
+
     local icon = '⚡'
     if proc_clean == 'node' or proc_clean == 'npm' or proc_clean == 'yarn' or proc_clean == 'pnpm' then
       icon = '🟢'
@@ -116,7 +144,7 @@ wezterm.on('format-tab-title', function(tab, tabs, panes, config, hover, max_wid
       icon = '🦀'
     elseif proc_clean == 'nvim' or proc_clean == 'vim' then
       icon = '📝'
-    elseif proc_clean == 'powershell' or proc_clean == 'pwsh' then
+    elseif is_shell then
       icon = '⚡'
     elseif proc_clean ~= '' then
       icon = '📟'
@@ -132,7 +160,7 @@ wezterm.on('format-tab-title', function(tab, tabs, panes, config, hover, max_wid
       end
     end
 
-    if dir ~= '' and proc_clean ~= '' and proc_clean ~= 'powershell' and proc_clean ~= 'pwsh' then
+    if dir ~= '' and proc_clean ~= '' and not is_shell then
       title = icon .. ' ' .. proc_clean .. ' · ' .. dir
     elseif dir ~= '' then
       title = '📁 ' .. dir
@@ -157,17 +185,39 @@ wezterm.on('format-tab-title', function(tab, tabs, panes, config, hover, max_wid
   }
 end)
 
+-- Sekme Yeniden İsimlendirme Aksiyonu (PromptInputLine)
+local rename_tab_action = wezterm.action.PromptInputLine {
+  description = 'Sekme için yeni isim girin (Varsayılana dönmek için boş bırakıp Enter\'a basın):',
+  action = wezterm.action_callback(function(window, pane, line)
+    if line then
+      window:active_tab():set_title(line)
+    end
+  end),
+}
+
+-- Komut Paletine (Ctrl + Shift + P) sekme isimlendirmeyi ekle
+wezterm.on('augment-command-palette', function(window, pane)
+  return {
+    {
+      brief = 'Rename tab: Sekmeyi yeniden isimlendir',
+      icon = 'md_rename_box',
+      action = rename_tab_action,
+    },
+  }
+end)
+
 -- Kısayollar listesi (Cheat Sheet)
 local cheatsheet_choices = {
   -- Tab Yönetimi
   { id = 'spawn_tab',    label = '📑 [Ctrl + t]           Yeni Tab Aç' },
-  { id = 'close_tab',    label = '🗑️  [Ctrl + w]           Mevcut Tabı Kapat' },
+  { id = 'rename_tab',   label = '✏️  [F2 / Ctrl + Shift + e] Sekmeyi Yeniden İsimlendir' },
+  { id = 'close_tab',    label = '🗑️  [Ctrl + Shift + w]   Mevcut Tabı Kapat' },
   { id = 'next_tab',     label = '➡️  [Ctrl + Tab]         Sonraki Tab' },
   { id = 'prev_tab',     label = '⬅️  [Ctrl + Shift + Tab] Önceki Tab' },
   { id = 'tab_jump',     label = '🚀 [Alt + 1..9]         Sekmelere Doğrudan Zıpla (1-9)' },
 
   -- Pane Yönetimi & Zoom
-  { id = 'zoom_pane',    label = '🔍 [Ctrl + Shift + z]   Mevcut Pane\'e Odaklan / Büyüt (Zoom Toggle)' },
+  { id = 'zoom_pane',    label = '🔍 [Ctrl + f / Ctrl + Shift + z] Mevcut Pane\'e Odaklan / Büyüt (Zoom Toggle)' },
   { id = 'search_mode',  label = '🔎 [Ctrl + Shift + f]   Terminal Geçmişinde Canlı Arama (Search)' },
   { id = 'pane_left',    label = '🧭 [Ctrl + h]           Pane Gezinme (Sol)' },
   { id = 'pane_down',    label = '🧭 [Ctrl + j]           Pane Gezinme (Aşağı)' },
@@ -182,7 +232,7 @@ local cheatsheet_choices = {
   { id = 'split_up',     label = '🪟 [Ctrl + Alt + k]     Pane Bölme (Yukarı %50)' },
   { id = 'split_right',  label = '🪟 [Ctrl + Alt + l]     Pane Bölme (Sağ %50)' },
   { id = 'close_pane',   label = '❌ [Ctrl + Alt + x]     Geçerli Pane\'i Kapat' },
-  { id = 'fullscreen',   label = '🖥️  [Ctrl + f]           Tam Ekran (Aç / Kapat)' },
+  { id = 'fullscreen',   label = '🖥️  [F11]                 Tam Ekran (Aç / Kapat)' },
   { id = 'palette',      label = '⚙️  [Ctrl + Shift + p]   WezTerm Komut Paleti (Tüm Komutlar)' },
   { id = 'reload',       label = '🔄 [Ctrl + Shift + r]   Ayarları Yeniden Yükle (Reload Config)' },
 }
@@ -196,6 +246,8 @@ local show_cheatsheet = wezterm.action.InputSelector {
 
     if id == 'spawn_tab' then
       window:perform_action(wezterm.action.SpawnTab 'CurrentPaneDomain', pane)
+    elseif id == 'rename_tab' then
+      window:perform_action(rename_tab_action, pane)
     elseif id == 'close_tab' then
       window:perform_action(wezterm.action.CloseCurrentTab { confirm = false }, pane)
     elseif id == 'next_tab' then
@@ -286,11 +338,18 @@ config.keys = {
     mods = "CTRL|SHIFT",
     action = wezterm.action.SpawnTab "CurrentPaneDomain",
   },
+  -- Sekme İsimlendirme (Rename Tab)
   {
-    key = "w",
-    mods = "CTRL",
-    action = wezterm.action.CloseCurrentTab { confirm = false },
+    key = "F2",
+    mods = "NONE",
+    action = rename_tab_action,
   },
+  {
+    key = "e",
+    mods = "CTRL|SHIFT",
+    action = rename_tab_action,
+  },
+  -- Tab Kapatma (Vim'deki Ctrl+W kelime silme ve pencere gezinmesi ile çakışmaması için sadece Ctrl+Shift+W kullanılır)
   {
     key = "w",
     mods = "CTRL|SHIFT",
@@ -319,9 +378,20 @@ config.keys = {
   { key = "9", mods = "ALT", action = wezterm.action.ActivateTab(8) },
 
   -- Pane Zoom & Terminal Arama (Search Mode)
+  -- İstenen özellik: Aktif ekranı tek tab gibi büyütür, diğerlerini arkada tutar; tekrar basınca eski haline döner
+  {
+    key = "f",
+    mods = "CTRL",
+    action = wezterm.action.TogglePaneZoomState,
+  },
   {
     key = "z",
     mods = "CTRL|SHIFT",
+    action = wezterm.action.TogglePaneZoomState,
+  },
+  {
+    key = "z",
+    mods = "ALT",
     action = wezterm.action.TogglePaneZoomState,
   },
   {
@@ -415,12 +485,34 @@ config.keys = {
     action = wezterm.action.CloseCurrentPane {confirm = false},
   },
 
-  -- Tam ekran
+  -- Tam ekran (Pencereyi tam ekran yapma / kapatma)
   {
-    key = "f",
-    mods = "CTRL",
+    key = "F11",
+    mods = "NONE",
     action = wezterm.action.ToggleFullScreen,
   },
 }
+
+-- macOS Sistemine Özel Command (CMD) Kısayolları
+if is_mac then
+  -- Sekme yönetimi
+  table.insert(config.keys, { key = 't', mods = 'CMD', action = wezterm.action.SpawnTab 'CurrentPaneDomain' })
+  table.insert(config.keys, { key = 'w', mods = 'CMD', action = wezterm.action.CloseCurrentTab { confirm = false } })
+  table.insert(config.keys, { key = 'e', mods = 'CMD|SHIFT', action = rename_tab_action })
+  table.insert(config.keys, { key = '[', mods = 'CMD|SHIFT', action = wezterm.action.ActivateTabRelative(-1) })
+  table.insert(config.keys, { key = ']', mods = 'CMD|SHIFT', action = wezterm.action.ActivateTabRelative(1) })
+
+  -- Sekmelere doğrudan zıplama (Cmd + 1..9)
+  for i = 1, 9 do
+    table.insert(config.keys, { key = tostring(i), mods = 'CMD', action = wezterm.action.ActivateTab(i - 1) })
+  end
+
+  -- Arama, Palet, Yenileme ve Tam Ekran
+  table.insert(config.keys, { key = 'f', mods = 'CMD', action = wezterm.action.Search 'CurrentSelectionOrEmptyString' })
+  table.insert(config.keys, { key = 'p', mods = 'CMD|SHIFT', action = wezterm.action.ActivateCommandPalette })
+  table.insert(config.keys, { key = 'r', mods = 'CMD|SHIFT', action = wezterm.action.ReloadConfiguration })
+  table.insert(config.keys, { key = 'f', mods = 'CMD|CTRL', action = wezterm.action.ToggleFullScreen })
+  table.insert(config.keys, { key = 'z', mods = 'CMD|SHIFT', action = wezterm.action.TogglePaneZoomState })
+end
 
 return config
